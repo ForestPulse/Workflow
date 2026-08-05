@@ -10,17 +10,27 @@ workflow {
     aoi = Channel.fromPath(params.aoi)
     //datacube_definition = Channel.fromPath( params.datacube + '/datacube-definition.prj' )
 
-    // do we need a year as input? It is a parameter
-    // mask returns a tuple (id, path(mask))
-    // it is not a data cube but a "federation" of tiles
-    // add aoi and datacube as inputs?
-    mask = treed_mask()
-    mask.final_mask.view()
-    
-    // needs datacube, mask, aoi
-    //beetle = beetle(aoi, mask)
-    
-    // needs datacube, mask, aoi and disturbance_year from hungry-beetle
-    //tree_species_unmixing(datacube, mask)
 
+    //returns a list of coefficients for tiles
+    spline = spline_coefficients()
+
+// forest structure models
+    //Assuming Forest Structure Models are time agnostic and already exist
+    gap_model = Channel.fromPath(params.forestModel.canopyGap)
+    height_model = Channel.fromPath(params.forestModel.heightModel)
+
+    prediction_gap  = predict_canopy_gap(spline, gap_model, params.datacube)
+    prediction_h    = predict_height(spline, height_model, params.datacube)
+
+// Other wall to wall calculations
+    mask = treed_mask()
+    tree_species = tree_species_unmixing()
+    forest = forest_structure()
+
+// Consistency
+    consistency_res = consistency_review(mask,tree_species,forest)
+  
+    /*
+        Publication will be done in a separate process due publishDir asynchronicity
+    */
 }
