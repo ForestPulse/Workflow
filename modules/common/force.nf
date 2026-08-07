@@ -31,6 +31,7 @@ process force_tiles_to_csv {
   output:
   path "${tiles}.csv"
 
+  script:
   """
   sed 's/[XY]//g' "${tiles}" | sed 's/_/,/' > temp.csv
   paste -d ',' "${tiles}" temp.csv > "${tiles}.csv"
@@ -50,6 +51,7 @@ process force_tile_extent {
   output:
   path 'tiles.txt'
   
+  script:
   """
   force-tile-extent \
     "${aoi}" \
@@ -71,6 +73,7 @@ process force_analysis_masks {
   output:
   path "maskdir"
   
+  script:
   """
   mkdir "maskdir"
   cp "${datacube_definition}" -t "maskdir"
@@ -102,7 +105,6 @@ workflow force_finish {
   | map{ [ it[1], it[2], it[3], it[4], it[5], it[0].simpleName ] } // vrt, tile ID, X, Y, product, basename
   | groupTuple(by: [4,5]) // group by base name and product
   | force_mosaic // compute mosaic
-  //| view
 
 }
 
@@ -126,12 +128,13 @@ process force_pyramid {
 
   output:
   tuple path("*.ovr"), path("*.vrt"), val(tile_ID), val(tile_X), val(tile_Y), val(product)
-
+/*
   publishDir "${params.publish}/${params.project}", 
     pattern: '*.ovr',
     saveAs: {fn -> "${tile_ID}/${product}/${file(fn).name}"}, 
     mode: 'copy', overwrite: true, failOnError: true
-
+*/
+  script:
   """
   ls input/*.tif | \
     parallel -j $params.max_cpu \
@@ -164,11 +167,12 @@ process force_mosaic {
 
   output:
   path "mosaic/*"
-
+/*
   publishDir "${params.publish}/${params.project}", 
     saveAs: {fn -> "mosaic/${product}/${file(fn).name}"}, 
     mode: 'copy', overwrite: true, failOnError: true
-
+*/
+  script:
   """
   mkdir -p mosaic
   ls *.vrt > files.txt
@@ -196,13 +200,11 @@ workflow force_finish_cog {
   all_images = datacube
   | transpose
   | filter({ it[0].extension.matches("tif") })
-  | groupTuple(by: [4,5])  // [product, base name]
+  | map{ [ it[0], it[4], it[0].simpleName ] }
+  | groupTuple(by: [1,2])  // [product, base name]
 
   all_images
-  | map { group ->
-      def tiles = group.collect { it[0] }
-      tuple(tiles, group[0][4], group[0][5].simpleName)  // tiles list, product, base
-    }
+  //| view
   | force_cog
 }
 
@@ -212,7 +214,8 @@ process force_cog {
   label 'multithread'
 
   input:
-  tuple path(tiles), val(product), val(base)
+  tuple val(tiles), val(product), val(base)
+  // using val to get the paths instead of staging, would it be a timesaver?
 
   output:
   path "cog/${base}.cog.tif"
@@ -246,6 +249,7 @@ process force_parameter {
   output:
   path "${module}.prm"
 
+  script:
   """
   force-parameter \
     -c \
@@ -257,10 +261,13 @@ process force_parameter {
 
 // higher-level processing
 process force_higher_level {
-
   label 'force'
   label 'multithread'
   label 'intensive'
+
+  publishDir "${params.publish}/${params.project}", 
+    saveAs: {fn -> "${tile_ID}/${product}/${file(fn).name}"}, 
+    mode: 'copy', overwrite: true, failOnError: true
 
   input:
   tuple path(parfile), path(datacube), path(maskdir), val(tile_ID), val(tile_X), val(tile_Y), val(product)
@@ -268,10 +275,7 @@ process force_higher_level {
   output:
   tuple path("${tile_ID}/*"), val(tile_ID), val(tile_X), val(tile_Y), val(product), optional: true
 
-  publishDir "${params.publish}/${params.project}", 
-    saveAs: {fn -> "${tile_ID}/${product}/${file(fn).name}"}, 
-    mode: 'copy', overwrite: true, failOnError: true
-
+  script:
   """
   force-higher-level "${parfile}"
   """
@@ -284,7 +288,6 @@ process force_higher_level {
 // other created files should reflect it as well
 // removing the last item of the tuple for even easier chaining?
 process force_higher_level_chain {
-
   label 'force'
   label 'multithread'
   label 'intensive'
@@ -295,6 +298,7 @@ process force_higher_level_chain {
   output:
   tuple path("${product}/"), path(maskdir), val(tile_ID), val(tile_X), val(tile_Y), val(product) //, optional: true
 
+  script:
   """
   mkdir "${product}"
   sed -i "/^DIR_HIGHER /c\\DIR_HIGHER = ${product}" ${parfile}

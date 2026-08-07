@@ -21,10 +21,10 @@ workflow {
 workflow treed_mask {
 
     main:
-    labels = Channel.fromPath(params.forestMask.labels)
-    aoi = Channel.fromPath(params.aoi)
-    datacube = Channel.fromPath(params.datacube)
-    datacube_definition = Channel.fromPath( params.datacube + '/datacube-definition.prj' )
+    labels = channel.fromPath(params.forestMask.labels)
+    aoi = channel.fromPath(params.aoi)
+    datacube = channel.fromPath(params.datacube)
+    datacube_definition = channel.fromPath( params.datacube + '/datacube-definition.prj' )
 
     // Evaluate if mask needs conversion to tiles
     if (params.forestMask.labels_is_vector) {
@@ -44,15 +44,15 @@ workflow treed_mask {
     
     // Renaming the output files in `obtain_samples` saves so much trouble
     files = samples.multiMap{
-        dir, mask, tile, x, y, _ ->
+        dir, _mask, _tile, _x, _y, _p ->
             coord:       file("${dir}/*coord.txt")
             sample:      file("${dir}/*sample.txt")
             response:    file("${dir}/*response.txt")
     }
 
-    coord_ch    = files.coord.collect().map { files -> tuple('coord', files) }
-    sample_ch   = files.sample.collect().map { files -> tuple('sample', files) }
-    response_ch = files.response.collect().map { files -> tuple('response', files) }
+    coord_ch    = files.coord.collect().map { files_c -> tuple('coord', files_c) }
+    sample_ch   = files.sample.collect().map { files_s -> tuple('sample', files_s) }
+    response_ch = files.response.collect().map { files_r -> tuple('response', files_r) }
     
     // Nextflow will not handle running the same task with different parameters explicitly
     all_files = (coord_ch.concat(sample_ch).concat(response_ch)) | concatenateFiles
@@ -70,11 +70,11 @@ workflow treed_mask {
 
     // Assuming legal_mask is already cubed, else:
     //legal_mask_cube = make_processing_mask("legal_forest_mask", legal_mask, datacube_definition)
-    ch_legal = Channel.fromPath("${params.forestMask.legal_mask}/*/legal_forest_mask.tif")
+    ch_legal = channel.fromPath("${params.forestMask.legal_mask}/*/legal_forest_mask.tif")
         | map { path -> tuple(path.parent.name, path) }
 
     // AOI is sampled using the area of Germany as mask (most general case)
-    de_mask = Channel.fromPath(params.forestMask.de_mask)
+    de_mask = channel.fromPath(params.forestMask.de_mask)
     fold_aoi = datacube
         | combine(de_mask)
         | combine(tiles)
@@ -82,15 +82,15 @@ workflow treed_mask {
 
     //every tile is a datacube, thus the methods can be used directly
     //what happens if we have mask, but no tile? fails on previous combine, it should
-    model_directory = models.map{it[-1]}
-    prediction = fold_aoi.map{tuple(it[0], it[2], it[3], it[4])}
+    model_directory = models.map{it -> it[-1]}
+    prediction = fold_aoi.map{it -> tuple(it[0], it[2], it[3], it[4])}
         | combine(model_directory)
         | predict
 
     if (!params.forestMask.use_prev_year) {
-        ch_proc = Channel.empty() //no mask
+        ch_proc = channel.empty() //no mask
     } else {
-        ch_proc = Channel.fromPath("${params.processing_mask_dir}/*/processing_mask_${params.forestMask.year - 1}.tif")
+        ch_proc = channel.fromPath("${params.processing_mask_dir}/*/processing_mask_${params.forestMask.year - 1}.tif")
         .map { path -> tuple(path.parent.name, path) }
     }
 
@@ -100,8 +100,12 @@ workflow treed_mask {
     | merge_masks
 
     //if this works, we can remove the publishDir on merge_masks
-    final_mask.map{tuple(it[3], it[0], it[1], it[2], "processing_mask")}
+    final_mask.map{it -> tuple(it[3], it[0], it[1], it[2], "processing_mask")}
     | force_finish
+
+    //alternate ending
+    final_mask.map{it -> tuple(it[3], it[0], it[1], it[2], "processing_mask")}
+    | force_finish_cog
 
     emit:
     final_mask
@@ -158,6 +162,7 @@ process make_processing_mask{
     output:
     path "${tag}"
 
+    script:
     """
     mkdir "${tag}"
     cp "${datacube_definition}" -t "${tag}"

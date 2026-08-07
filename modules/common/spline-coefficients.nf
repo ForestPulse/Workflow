@@ -9,6 +9,8 @@ nextflow.enable.dsl=2
 */
 
 // We are retrieving current year + 2 previous ones at a higher level
+// Data is retrieved Germany-wide without the need for an AOI
+// list of tiles is located inside the src directory in the image
 process gather_DWD {
     label 'thermal_time'
 
@@ -16,11 +18,11 @@ process gather_DWD {
     tuple val(year)
 
     output:
-    path("DWD_calculate/${year}/")
+    tuple val(year), path("DWD_calculate/${year}/")
 
     script:
     """
-    ./ext01_download_DWD_data.sh ${year} ${params.thermal_time.base_url}
+    ext01_download_DWD_data.sh ${year} "DWD_calculate" ${params.thermal_time.base_url}
     """
 }
 
@@ -32,11 +34,11 @@ process calculate_thermal_time {
     tuple val(year), path(dwd_yearlies)
 
     output:
-    path("yearlyfiles*.tif")
+    path("*.tif")
 
     script:
     """
-    python 1_calculate_thermal_time --o . --year ${year}
+    python 1_calculate_thermal_time --o DWD_calculate --year ${year}
     """
 }
 
@@ -45,7 +47,7 @@ process warp_to_tiles {
     label 'thermal_time' //This process can be parallelized for each "day of year"
 
     input:
-    tuple path(dayfile), path(tilelist)
+    tuple path(dayfile)
 
     output:
     path("forcetiles_day_*.tif")
@@ -71,6 +73,7 @@ output:
 
 Channel.(from ${params.year -2}..${params.year})
 // id.combine(${params.dwd_tht_source}).combine(${params.datacube})
+ */
 
 workflow spline_coefficients {
     take:
@@ -79,7 +82,9 @@ workflow spline_coefficients {
     mask
 
     main:
-    yearly_recollection = DWD_data | calculate_thermal_time
+    yearly_recollection = channel.of(params.year-2 .. params.year)
+    | gather_DWD
+    | calculate_thermal_time 
 
     tiles = yearly_recollection
     | combine(params.spline.tilelist)
